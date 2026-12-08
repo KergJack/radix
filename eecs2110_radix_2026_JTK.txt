@@ -1,0 +1,490 @@
+eecs2110_radix_2026_JTK
+
+
+INCLUDE Irvine32.inc
+; AddTwo.asm - adds two 32-bit integers.
+; Chapter 3 example
+
+.386
+.model flat,stdcall
+.stack 4096
+ExitProcess proto,dwExitCode:dword
+
+.data
+inradix_prompt    db 13,10,"Please enter the input radix (e.g. '8'=octal, '16' or 'h'=hex, 'x' to exit): ",0
+outradix_prompt   db 13,10,"Please enter the output radix (e.g. '8'=octal, '16' or 'h'=hex, 'x' to exit): ",0
+A_prompt          db 13,10,"Enter the number A: ",0
+B_prompt          db 13,10,"Enter the number B: ",0
+invalid_radix_msg db 13,10,"Invalid radix, try again (2-36).",0
+invalid_num_msg   db 13,10,"Invalid symbol in number, try again.",0
+zero_div_msg      db 13,10,"A is 0, division by 0 skipped.",0
+cur_out_radix     dword 16
+A_value           dword 0
+B_value           dword 0
+AplusB_msg        db 13,10,"A+B = ",0
+BminusA_msg       db 13,10,"B-A = ",0
+AtimesB_msg       db 13,10,"A*B = ",0
+BdivA_msg         db 13,10,"B/A = ",0
+pow_msg           db 13,10,"B raised to the A power = ",0
+comma_space_msg   db ", ",0
+base_word_msg     db " base ",0
+dec_word_msg      db " decimal",0
+quotient_msg      db " quotient, ",0
+rem_base_msg      db " remainder base ",0
+rem_dec_msg       db " remainder decimal",0
+semi_space_msg    db "; ",0
+line_msg          db 13,10,0
+cur_in_radix      dword 10
+is_negative       db 0
+have_digit        db 0
+temp_value        dword 0
+temp_digit        dword 0
+temp_quotient     dword 0
+temp_remainder    dword 0
+digit_array       db 32 dup(0)
+digit_count       dword 0
+radix_buffer      db 32 dup(0)
+number_buffer     db 64 dup(0)
+
+.code
+char_to_digit PROC
+    push ebx
+    mov bl, al
+    xor eax, eax
+    xor edx, edx
+    cmp bl, '0'
+    jb ctd_check_upper
+    cmp bl, '9'
+    ja ctd_check_upper
+    sub bl, '0'
+    xor eax, eax
+    mov al, bl
+    jmp ctd_done
+ctd_check_upper:
+    cmp bl, 'A'
+    jb ctd_check_lower
+    cmp bl, 'Z'
+    ja ctd_check_lower
+    sub bl, 'A'
+    add bl, 10
+    xor eax, eax
+    mov al, bl
+    jmp ctd_done
+ctd_check_lower:
+    cmp bl, 'a'
+    jb ctd_bad
+    cmp bl, 'z'
+    ja ctd_bad
+    sub bl, 'a'
+    add bl, 10
+    xor eax, eax
+    mov al, bl
+    jmp ctd_done
+ctd_bad:
+    mov edx, 1
+ctd_done:
+    pop ebx
+    ret
+char_to_digit ENDP
+
+print_unsigned_radix PROC
+    push eax
+    push ebx
+    push ecx
+    push edx
+    push esi
+    xor ecx, ecx
+    mov digit_count, ecx
+    cmp eax, 0
+    jne pur_loop_start
+    mov al, '0'
+    call WriteChar
+    jmp pur_done
+pur_loop_start:
+    mov ebx, edx
+pur_div_loop:
+    xor edx, edx
+    div ebx
+    mov esi, digit_count
+    mov digit_array[esi], dl
+    inc esi
+    mov digit_count, esi
+    cmp eax, 0
+    jne pur_div_loop
+    mov esi, digit_count
+    dec esi
+pur_print_loop:
+    cmp esi, 0
+    jl pur_done
+    mov dl, digit_array[esi]
+    xor eax, eax
+    mov al, dl
+    cmp eax, 10
+    jb pur_digit_0_9
+    sub eax, 10
+    add eax, 'A'
+    jmp pur_out_char
+pur_digit_0_9:
+    add eax, '0'
+pur_out_char:
+    call WriteChar
+    dec esi
+    jmp pur_print_loop
+pur_done:
+    pop esi
+    pop edx
+    pop ecx
+    pop ebx
+    pop eax
+    ret
+print_unsigned_radix ENDP
+
+print_signed_radix PROC
+    push ebx
+    push edx
+    cmp eax, 0
+    jge psr_positive
+    push eax           
+    mov  al, '-'    
+    call WriteChar
+    pop  eax     
+    neg  eax  
+psr_positive:
+    call print_unsigned_radix
+    pop edx
+    pop ebx
+    ret
+print_signed_radix ENDP
+
+read_radix PROC
+    push ebx
+    push edx
+    push esi
+    push edi
+    mov ecx, sizeof radix_buffer
+    mov edi, offset radix_buffer
+    mov ecx, sizeof radix_buffer
+mov edi, offset radix_buffer
+mov al, 0
+rr_loop2:
+    mov [edi], al
+    inc edi
+    loop rr_loop2
+    mov ecx, sizeof radix_buffer
+    mov edx, offset radix_buffer
+    call ReadString
+    cmp eax, 0
+    je rr_invalid
+    mov esi, offset radix_buffer
+    mov al, [esi]
+    cmp al, 'x'
+    je rr_exit
+    cmp al, 'X'
+    je rr_exit
+    cmp al, 'h'
+    je rr_hex
+    cmp al, 'H'
+    je rr_hex
+    xor ecx, ecx
+rr_loop:
+    mov al, [esi]
+    cmp al, 0
+    je rr_done
+    cmp al, '0'
+    jb rr_invalid
+    cmp al, '9'
+    ja rr_invalid
+    and al, 0Fh
+    xor ebx, ebx
+    mov bl, al
+    mov eax, ecx
+    imul eax, 10
+    add eax, ebx
+    mov ecx, eax
+    inc esi
+    jmp rr_loop
+rr_done:
+    cmp ecx, 2
+    jb rr_invalid
+    cmp ecx, 36
+    ja rr_invalid
+    xor eax, eax
+    jmp rr_finish
+rr_hex:
+    mov ecx, 16
+    xor eax, eax
+    jmp rr_finish
+rr_exit:
+    mov eax, 2
+    jmp rr_finish
+rr_invalid:
+    mov eax, 1
+rr_finish:
+    pop edi
+    pop esi
+    pop edx
+    pop ebx
+    ret
+read_radix ENDP
+
+parse_number PROC
+    push ebx
+    push ecx
+    push esi
+    mov esi, offset number_buffer
+    mov is_negative, 0
+    mov have_digit, 0
+    xor eax, eax
+    mov temp_value, eax
+    mov al, [esi]
+    cmp al, '-'
+    jne pn_loop_start
+    mov is_negative, 1
+    inc esi
+pn_loop_start:
+pn_loop:
+    mov al, [esi]
+    cmp al, 0
+    je pn_done
+    xor edx, edx
+    push ecx
+    call char_to_digit
+    pop ecx
+    cmp edx, 0
+    jne pn_bad
+    mov temp_digit, eax
+    cmp eax, ecx
+    jae pn_bad
+    mov eax, temp_value
+    imul eax, ecx
+    add eax, temp_digit
+    mov temp_value, eax
+    mov have_digit, 1
+    inc esi
+    jmp pn_loop
+pn_done:
+    cmp have_digit, 0
+    je pn_bad
+    mov eax, temp_value
+    cmp is_negative, 1
+    jne pn_ok
+    neg eax
+pn_ok:
+    xor edx, edx  
+    jmp pn_finish
+pn_bad:
+    mov edx, 1 
+pn_finish:
+    pop esi
+    pop ecx
+    pop ebx
+    ret
+parse_number ENDP
+
+main PROC
+start_over:
+get_input_radix:
+    mov edx, offset inradix_prompt
+    call WriteString
+    call read_radix
+    cmp eax, 2
+    je exit_program
+    cmp eax, 1
+    je bad_in_radix
+    mov cur_in_radix, ecx
+    jmp got_input_radix
+bad_in_radix:
+    mov edx, offset invalid_radix_msg
+    call WriteString
+    jmp get_input_radix
+got_input_radix:
+get_output_radix:
+    mov edx, offset outradix_prompt
+    call WriteString
+    call read_radix
+    cmp eax, 2
+    je exit_program
+    cmp eax, 1
+    je bad_out_radix
+    mov cur_out_radix, ecx
+    jmp got_output_radix
+bad_out_radix:
+    mov edx, offset invalid_radix_msg
+    call WriteString
+    jmp get_output_radix
+got_output_radix:
+read_A:
+    mov edx, offset A_prompt
+    call WriteString
+    mov ecx, sizeof number_buffer
+    mov edx, offset number_buffer
+    call ReadString
+    mov ecx, cur_in_radix
+    call parse_number
+    cmp edx, 1
+    je bad_A
+    mov A_value, eax
+    jmp got_A
+bad_A:
+    mov edx, offset invalid_num_msg
+    call WriteString
+    jmp read_A
+got_A:
+read_B:
+    mov edx, offset B_prompt
+    call WriteString
+    mov ecx, sizeof number_buffer
+    mov edx, offset number_buffer
+    call ReadString
+    mov ecx, cur_in_radix
+    call parse_number
+    cmp edx, 1
+    je bad_B
+    mov B_value, eax
+    jmp got_B
+bad_B:
+    mov edx, offset invalid_num_msg
+    call WriteString
+    jmp read_B
+got_B:
+    mov eax, A_value
+    add eax, B_value
+    mov temp_value, eax
+    mov edx, offset AplusB_msg
+    call WriteString
+    mov eax, temp_value
+    mov edx, cur_out_radix
+    call print_signed_radix
+    mov edx, offset base_word_msg
+    call WriteString
+    mov eax, cur_out_radix
+    mov edx, 10
+    call print_unsigned_radix
+    mov edx, offset comma_space_msg
+    call WriteString
+    mov eax, temp_value
+    mov edx, 10
+    call print_signed_radix
+    mov edx, offset dec_word_msg
+    call WriteString
+    mov eax, B_value
+    sub eax, A_value
+    mov temp_value, eax
+    mov edx, offset BminusA_msg
+    call WriteString
+    mov eax, temp_value
+    mov edx, cur_out_radix
+    call print_signed_radix
+    mov edx, offset base_word_msg
+    call WriteString
+    mov eax, cur_out_radix
+    mov edx, 10
+    call print_unsigned_radix
+    mov edx, offset comma_space_msg
+    call WriteString
+    mov eax, temp_value
+    mov edx, 10
+    call print_signed_radix
+    mov edx, offset dec_word_msg
+    call WriteString
+    mov eax, A_value
+    imul eax, B_value
+    mov temp_value, eax
+    mov edx, offset AtimesB_msg
+    call WriteString
+    mov eax, temp_value
+    mov edx, cur_out_radix
+    call print_signed_radix
+    mov edx, offset base_word_msg
+    call WriteString
+    mov eax, cur_out_radix
+    mov edx, 10
+    call print_unsigned_radix
+    mov edx, offset comma_space_msg
+    call WriteString
+    mov eax, temp_value
+    mov edx, 10
+    call print_signed_radix
+    mov edx, offset dec_word_msg
+    call WriteString
+    mov eax, A_value
+    cmp eax, 0
+    jne do_division
+    mov edx, offset zero_div_msg
+    call WriteString
+    jmp do_power
+do_division:
+    mov eax, B_value
+    cdq
+    idiv A_value
+    mov temp_quotient, eax
+    mov temp_remainder, edx
+    mov edx, offset BdivA_msg
+    call WriteString
+    mov eax, temp_quotient
+    mov edx, cur_out_radix
+    call print_signed_radix
+    mov edx, offset quotient_msg
+    call WriteString
+    mov eax, temp_remainder
+    mov edx, cur_out_radix
+    call print_signed_radix
+    mov edx, offset rem_base_msg
+    call WriteString
+    mov eax, cur_out_radix
+    mov edx, 10
+    call print_unsigned_radix
+    mov edx, offset semi_space_msg
+    call WriteString
+    mov eax, temp_quotient
+    mov edx, 10
+    call print_signed_radix
+    mov edx, offset quotient_msg
+    call WriteString
+    mov eax, temp_remainder
+    mov edx, 10
+    call print_signed_radix
+    mov edx, offset rem_dec_msg
+    call WriteString
+do_power:
+    mov eax, A_value
+    cmp eax, 0
+    jge pow_positive
+    neg eax
+pow_positive:
+    mov ecx, eax 
+    mov eax, 1 
+    mov ebx, B_value    
+pow_loop:
+    cmp ecx, 0
+    je pow_done
+    imul eax, ebx
+    dec ecx
+    jmp pow_loop
+pow_done:
+    mov temp_value, eax
+    mov edx, offset pow_msg
+    call WriteString
+    mov eax, temp_value
+    mov edx, cur_out_radix
+    call print_signed_radix
+    mov edx, offset base_word_msg
+    call WriteString
+    mov eax, cur_out_radix
+    mov edx, 10
+    call print_unsigned_radix
+    mov edx, offset comma_space_msg
+    call WriteString
+    mov eax, temp_value
+    mov edx, 10
+    call print_signed_radix
+    mov edx, offset dec_word_msg
+    call WriteString
+    mov edx, offset line_msg
+    call WriteString
+    jmp start_over
+exit_program:
+    invoke ExitProcess,0
+main ENDP
+
+END main
